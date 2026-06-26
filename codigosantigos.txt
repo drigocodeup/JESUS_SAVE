@@ -1,0 +1,945 @@
+# Configurações globais do jogo
+SCREEN_WIDTH = 800
+SCREEN_HEIGHT = 600
+FPS = 60
+TILE_SIZE = 40  # Tamanho padrão para tiles, personagens e elementos no mapa/jogo
+$mapContent = @"
+####################
+#P.................#
+#.#...........#.#.#
+#.#...........#.#.#
+#.###.........#.####
+#...#.........#...J#
+#.###.........#.####
+#.#...........#.#.#
+#.###########.#.###
+#.................E#
+####################
+"@
+$mapContent | Out-File -FilePath "data/map1.txt" -Encoding UTF8
+import pygame
+from src.utils import load_character_image  # Importa a função para carregar as imagens
+
+# Configurações (mesmas do main/game.py – ajuste se necessário)
+SCREEN_WIDTH = 800
+SCREEN_HEIGHT = 600
+FPS = 60
+PREVIEW_SIZE = 80  # Tamanho das imagens de preview no menu (quadradas)
+
+
+def character_select(screen):
+    """
+    Menu de seleção de personagem para "Fuja da Vovó" com PREVIEWS DE IMAGENS.
+    Opções: Letícia (0: lele.png), Jéssica (1: mamae.png), Miguel (2: nene.png), Rodrigo (3: papai.png).
+    Navegação: Setas ↑/↓ para selecionar, Enter para confirmar.
+    Retorna o índice (0-3) selecionado para usar em load_character_image().
+    """
+    font_title = pygame.font.Font(None, 60)
+    font_option = pygame.font.Font(None, 50)
+    font_small = pygame.font.Font(None, 30)
+
+    # Mapeamento: nomes de exibição no menu (índices para utils.py)
+    character_options = ["Letícia", "Jéssica", "Miguel", "Rodrigo"]
+    current_selection_index = 0  # Começa com Letícia (índice 0)
+    running = True
+
+    # PRÉ-CARREGAR TODAS AS IMAGENS PARA PREVIEW (uma vez só, para otimizar)
+    character_images = []
+    for i in range(len(character_options)):
+        img = load_character_image(i)  # Carrega lele.png (0), mamae.png (1), etc.
+        # Escala para preview (mantém proporção, mas como são PNGs quadradas, fica ok)
+        preview_img = pygame.transform.scale(img, (PREVIEW_SIZE, PREVIEW_SIZE))
+        character_images.append(preview_img)
+        print(f"Menu: Preview carregado para {character_options[i]} (índice {i})")
+
+    clock = pygame.time.Clock()  # Para controlar FPS
+
+    while running:
+        screen.fill((0, 0, 0))  # Fundo preto
+
+        # Título
+        title_text = font_title.render("Escolha seu Personagem", True, (255, 255, 255))
+        title_rect = title_text.get_rect(center=(SCREEN_WIDTH // 2, 100))
+        screen.blit(title_text, title_rect)
+
+        # Instruções
+        instr_text = font_small.render("Use ↑/↓ para navegar, Enter para selecionar", True, (200, 200, 200))
+        instr_rect = instr_text.get_rect(center=(SCREEN_WIDTH // 2, SCREEN_HEIGHT - 80))
+        screen.blit(instr_text, instr_rect)
+
+        # Opções de personagem COM IMAGENS DE PREVIEW
+        for i, char_name in enumerate(character_options):
+            # Destaque no selecionado
+            selected = (i == current_selection_index)
+            text_color = (255, 255, 0) if selected else (255, 255, 255)  # Amarelo para selecionado
+
+            # Posições: Imagem à esquerda, nome à direita
+            img_x = SCREEN_WIDTH // 2 - 150  # Centro-esquerda para a imagem
+            img_y = 200 + i * 80  # Espaçamento vertical maior para caber a imagem
+            text_x = SCREEN_WIDTH // 2 + 50  # Centro-direita para o nome
+            text_y = img_y + 10  # Nome ligeiramente acima do centro da imagem
+
+            # Desenhar a imagem de preview
+            screen.blit(character_images[i], (img_x, img_y))
+
+            # Se selecionado, adicionar borda amarela na imagem (opcional, para destaque)
+            if selected:
+                pygame.draw.rect(screen, (255, 255, 0), (img_x - 2, img_y - 2, PREVIEW_SIZE + 4, PREVIEW_SIZE + 4), 3)
+
+            # Desenhar o nome
+            option_text = font_option.render(char_name, True, text_color)
+            screen.blit(option_text, (text_x, text_y))
+
+        pygame.display.flip()
+
+        # Processar eventos
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                pygame.quit()
+                exit()  # Sai do jogo se fechar a janela
+            if event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_UP:
+                    current_selection_index = (current_selection_index - 1) % len(character_options)
+                elif event.key == pygame.K_DOWN:
+                    current_selection_index = (current_selection_index + 1) % len(character_options)
+                elif event.key == pygame.K_RETURN:  # Enter para selecionar
+                    selected_name = character_options[current_selection_index]
+                    print(
+                        f"Menu: Personagem selecionado: {selected_name} (índice {current_selection_index}) - Imagem: {['lele.png', 'mamae.png', 'nene.png', 'papai.png'][current_selection_index]}")
+                    running = False
+                    return current_selection_index  # Retorna o índice (0-3)
+
+        clock.tick(FPS)  # Controla FPS para não sobrecarregar CPU
+
+    # Se sair sem selecionar (improvável), retorna default 0 (Letícia)
+    return 0
+import pygame
+import math
+from collections import deque
+import random
+from .utils import load_image
+
+# Constantes hardcoded
+TILE_SIZE = 40
+SCREEN_WIDTH = 800
+SCREEN_HEIGHT = 600
+
+class AIEnemy:
+    def __init__(self, start_x, start_y, image_input, speed=4):
+        # Verifica se image_input é string ou Surface
+        if isinstance(image_input, str):
+            self.image = load_image(image_input, fallback_color=(255, 0, 0))  # Vermelho
+        else:
+            self.image = image_input
+        self.rect = self.image.get_rect(topleft=(start_x, start_y))
+        self.rect.x = round(self.rect.x / TILE_SIZE) * TILE_SIZE
+        self.rect.y = round(self.rect.y / TILE_SIZE) * TILE_SIZE
+        self.rect.x = max(0, min(self.rect.x, SCREEN_WIDTH - 30))
+        self.rect.y = max(0, min(self.rect.y, SCREEN_HEIGHT - 30))
+        self.speed = speed
+        self.path = []
+        self.path_index = 0
+        self.update_timer = 0
+        self.stuck_counter = 0
+        self.last_pos = self.rect.center
+        self.last_path_len = 0
+
+    def find_path(self, start_tile, goal_tile, map_obj):
+        if start_tile == goal_tile:
+            return []
+        if not map_obj.grid:
+            return []
+
+        width, height = len(map_obj.grid[0]), len(map_obj.grid)
+        visited = [[False] * width for _ in range(height)]
+        parent = [[None] * width for _ in range(height)]
+
+        queue = deque([start_tile])
+        visited[start_tile[1]][start_tile[0]] = True
+
+        directions = [(0, -1), (1, 0), (0, 1), (-1, 0)]
+
+        found = False
+        while queue:
+            current = queue.popleft()
+            if current == goal_tile:
+                found = True
+                break
+
+            for dx, dy in directions:
+                next_tile = (current[0] + dx, current[1] + dy)
+                if (0 <= next_tile[0] < width and 0 <= next_tile[1] < height and
+                        not visited[next_tile[1]][next_tile[0]] and map_obj.is_free_tile(next_tile[0], next_tile[1])):
+                    queue.append(next_tile)
+                    visited[next_tile[1]][next_tile[0]] = True
+                    parent[next_tile[1]][next_tile[0]] = current
+
+        if not found:
+            return []
+
+        path = []
+        current = goal_tile
+        while current != start_tile:
+            path.append(current)
+            current = parent[current[1]][current[0]]
+        path.reverse()
+        return path
+
+    def get_free_direction(self, map_obj):
+        current_tile = map_obj.get_tile_at_pos(self.rect.center)
+        directions = [(0, -1), (1, 0), (0, 1), (-1, 0)]
+        random.shuffle(directions)
+        for dx, dy in directions:
+            next_tile = (current_tile[0] + dx, current_tile[1] + dy)
+            if map_obj.is_free_tile(next_tile[0], next_tile[1]):
+                return pygame.Vector2(dx * self.speed, dy * self.speed)
+        return pygame.Vector2(0, 0)
+
+    def update(self, player_pos, map_obj):
+        self.update_timer += 1
+        current_pos = self.rect.center
+        moved = math.dist(current_pos, self.last_pos) > 2
+        self.last_pos = current_pos
+
+        if not moved:
+            self.stuck_counter += 1
+        else:
+            self.stuck_counter = max(0, self.stuck_counter - 1)
+
+        recalculate = (self.update_timer >= 6 or not self.path or self.stuck_counter > 15)
+        if recalculate:
+            player_tile = map_obj.get_tile_at_pos(player_pos)
+            enemy_tile = map_obj.get_tile_at_pos(self.rect.center)
+            new_path = self.find_path(enemy_tile, player_tile, map_obj)
+            if len(new_path) != self.last_path_len:
+                self.last_path_len = len(new_path)
+            self.path = new_path
+            self.path_index = 0
+            self.update_timer = 0
+            if self.stuck_counter > 15:
+                self.stuck_counter = 0
+
+        direction = pygame.Vector2(0, 0)
+        if self.path and self.path_index < len(self.path):
+            next_tile = self.path[self.path_index]
+            next_pos = (next_tile[0] * TILE_SIZE + TILE_SIZE // 2, next_tile[1] * TILE_SIZE + TILE_SIZE // 2)
+            direction_vec = pygame.Vector2(next_pos) - pygame.Vector2(self.rect.center)
+            dist_to_next = direction_vec.length()
+
+            if dist_to_next > 0:
+                direction = direction_vec.normalize()
+                delta_x = direction.x * self.speed
+                delta_y = direction.y * self.speed
+
+                future_rect_x = self.rect.copy()
+                future_rect_x.x += delta_x
+                if not map_obj.is_wall(future_rect_x):
+                    self.rect.x += delta_x
+
+                future_rect_y = self.rect.copy()
+                future_rect_y.y += delta_y
+                if not map_obj.is_wall(future_rect_y):
+                    self.rect.y += delta_y
+
+                self.rect.x = max(0, min(self.rect.x, SCREEN_WIDTH - 30))
+                self.rect.y = max(0, min(self.rect.y, SCREEN_HEIGHT - 30))
+
+                if dist_to_next < TILE_SIZE / 4 and moved:
+                    self.path_index += 1
+            else:
+                self.path_index += 1
+                if self.path_index >= len(self.path):
+                    self.path = []
+        else:
+            direction_vec = pygame.Vector2(player_pos) - pygame.Vector2(self.rect.center)
+            if direction_vec.length() > 0:
+                direction = direction_vec.normalize()
+            else:
+                direction = self.get_free_direction(map_obj).normalize() if self.get_free_direction(map_obj).length() > 0 else pygame.Vector2(0, 0)
+import pygame
+import math
+from collections import deque
+import random
+from .utils import load_image
+
+# Constantes hardcoded
+TILE_SIZE = 40
+SCREEN_WIDTH = 800
+SCREEN_HEIGHT = 600
+
+class AIFriend:
+    def __init__(self, start_x, start_y, image_input, speed=3, player=None):
+        # Verifica se image_input é string (path) ou Surface (pré-carregado)
+        if isinstance(image_input, str):
+            self.image = load_image(image_input, fallback_color=(0, 255, 0))  # Verde para Jesus
+        else:
+            self.image = image_input  # Surface pré-carregado
+        self.rect = self.image.get_rect(topleft=(start_x, start_y))
+        self.rect.x = round(self.rect.x / TILE_SIZE) * TILE_SIZE
+        self.rect.y = round(self.rect.y / TILE_SIZE) * TILE_SIZE
+        self.rect.x = max(0, min(self.rect.x, SCREEN_WIDTH - 30))
+        self.rect.y = max(0, min(self.rect.y, SCREEN_HEIGHT - 30))
+        self.speed = speed  # Mais lento que a inimiga
+        self.path = []
+        self.path_index = 0
+        self.update_timer = 0
+        self.stuck_counter = 0
+        self.last_pos = self.rect.center
+        self.player = player
+        self.proximity_distance = 60
+
+    def find_path(self, start_tile, goal_tile, map_obj):
+        if start_tile == goal_tile:
+            return []
+        if not map_obj.grid:
+            return []
+
+        width, height = len(map_obj.grid[0]), len(map_obj.grid)
+        visited = [[False] * width for _ in range(height)]
+        parent = [[None] * width for _ in range(height)]
+
+        queue = deque([start_tile])
+        visited[start_tile[1]][start_tile[0]] = True
+
+        directions = [(0, -1), (1, 0), (0, 1), (-1, 0)]
+
+        found = False
+        while queue:
+            current = queue.popleft()
+            if current == goal_tile:
+                found = True
+                break
+
+            for dx, dy in directions:
+                next_tile = (current[0] + dx, current[1] + dy)
+                if (0 <= next_tile[0] < width and 0 <= next_tile[1] < height and
+                        not visited[next_tile[1]][next_tile[0]] and map_obj.is_free_tile(next_tile[0], next_tile[1])):
+                    queue.append(next_tile)
+                    visited[next_tile[1]][next_tile[0]] = True
+                    parent[next_tile[1]][next_tile[0]] = current
+
+        if not found:
+            return []
+
+        path = []
+        current = goal_tile
+        while current != start_tile:
+            path.append(current)
+            current = parent[current[1]][current[0]]
+        path.reverse()
+        return path
+
+    def get_free_direction(self, map_obj):
+        current_tile = map_obj.get_tile_at_pos(self.rect.center)
+        directions = [(0, -1), (1, 0), (0, 1), (-1, 0)]
+        random.shuffle(directions)
+        for dx, dy in directions:
+            next_tile = (current_tile[0] + dx, current_tile[1] + dy)
+            if map_obj.is_free_tile(next_tile[0], next_tile[1]):
+                return pygame.Vector2(dx * self.speed, dy * self.speed)
+        return pygame.Vector2(0, 0)
+
+    def handle_item_proximity(self, items_list):
+        for item in items_list[:]:
+            dist = math.dist(self.rect.center, item.rect.center)
+            if dist < self.proximity_distance:
+                if item.type == "apple":
+                    items_list.remove(item)
+                    new_item = Heart(item.x, item.y)
+                    items_list.append(new_item)
+                    print("Jesus converteu maçã para coração!")
+                elif item.type == "heart":
+                    items_list.remove(item)
+                    new_item = Apple(item.x, item.y)
+                    items_list.append(new_item)
+                    print("Jesus converteu coração para maçã!")
+
+    def update(self, player_pos, map_obj, items_list):
+        self.update_timer += 1
+        current_pos = self.rect.center
+        moved = math.dist(current_pos, self.last_pos) > 2
+        self.last_pos = current_pos
+
+        if not moved:
+            self.stuck_counter += 1
+        else:
+            self.stuck_counter = max(0, self.stuck_counter - 1)
+
+        recalculate = (self.update_timer >= 8 or not self.path or self.stuck_counter > 15)
+        if recalculate:
+            player_tile = map_obj.get_tile_at_pos(player_pos)
+            friend_tile = map_obj.get_tile_at_pos(self.rect.center)
+            new_path = self.find_path(friend_tile, player_tile, map_obj)
+            self.path = new_path
+            self.path_index = 0
+            self.update_timer = 0
+            if self.stuck_counter > 15:
+                self.stuck_counter = 0
+
+        direction = pygame.Vector2(0, 0)
+        if self.path and self.path_index < len(self.path):
+            next_tile = self.path[self.path_index]
+            next_pos = (next_tile[0] * TILE_SIZE + TILE_SIZE // 2, next_tile[1] * TILE_SIZE + TILE_SIZE // 2)
+            direction_vec = pygame.Vector2(next_pos) - pygame.Vector2(self.rect.center)
+            dist_to_next = direction_vec.length()
+
+            if dist_to_next > 0:
+                direction = direction_vec.normalize()
+                delta_x = direction.x * self.speed
+                delta_y = direction.y * self.speed
+
+                future_rect_x = self.rect.copy()
+                future_rect_x.x += delta_x
+                if not map_obj.is_wall(future_rect_x):
+                    self.rect.x += delta_x
+
+                future_rect_y = self.rect.copy()
+                future_rect_y.y += delta_y
+                if not map_obj.is_wall(future_rect_y):
+                    self.rect.y += delta_y
+
+                self.rect.x = max(0, min(self.rect.x, SCREEN_WIDTH - 30))
+                self.rect.y = max(0, min(self.rect.y, SCREEN_HEIGHT - 30))
+
+                if dist_to_next < TILE_SIZE / 4 and moved:
+                    self.path_index += 1
+            else:
+                self.path_index += 1
+                if self.path_index >= len(self.path):
+                    self.path = []
+        else:
+            direction_vec = pygame.Vector2(player_pos) - pygame.Vector2(self.rect.center)
+            if direction_vec.length() > 0:
+                direction = direction_vec.normalize()
+            else:
+                direction = self.get_free_direction(map_obj).normalize() if self.get_free_direction(map_obj).length() > 0 else pygame.Vector2(0, 0)
+
+            if direction.length() > 0:
+                delta_x = direction.x * self.speed
+                delta_y = direction.y * self.speed
+
+                future_rect_x = self.rect.copy()
+                future_rect_x.x += delta_x
+                if not map_obj.is_wall(future_rect_x):
+                    self.rect.x += delta_x
+
+                future_rect_y = self.rect.copy()
+                future_rect_y.y += delta_y
+                if not map_obj.is_wall(future_rect_y):
+                    self.rect.y += delta_y
+
+                self.rect.x = max(0, min(self.rect.x, SCREEN_WIDTH - 30))
+                self.rect.y = max(0, min(self.rect.y, SCREEN_HEIGHT - 30))
+
+        if self.stuck_counter > 15:
+            free_dir = self.get_free_direction(map_obj)
+            if free_dir.length() > 0:
+                self.rect.x += free_dir.x
+                self.rect.y += free_dir.y
+                self.stuck_counter = 0
+
+        self.handle_item_proximity(items_list)
+
+    def draw(self, screen):
+        screen.blit(self.image, self.rect)
+
+import pygame
+import random
+import time
+import json
+import os
+import math
+from .player import Player
+from .items import Apple, Heart, QuestionMark, Cross, Coin
+from .map import Map
+from .ai_enemy import AIEnemy
+from .ai_friend import AIFriend
+from .utils import load_image
+
+SCREEN_WIDTH = 800
+SCREEN_HEIGHT = 600
+FPS = 60
+TILE_SIZE = 40
+ITEM_SPAWN_INTERVAL = 3000
+
+class Game:
+    def __init__(self):
+        self.screen = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT))
+        pygame.display.set_caption("Jesusescape")
+        self.clock = pygame.time.Clock()
+        self.font = pygame.font.Font(None, 36)
+        self.running = True
+        self.game_over = False
+        self.win = False
+        self.high_score_saved = False  # Flag para salvar só uma vez
+        self.start_time = time.time()
+        base_path = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        self.high_scores_file = os.path.join(base_path, "high_scores.json")
+        assets_path = os.path.join(base_path, "assets")
+        data_path = os.path.join(base_path, "data")
+
+        self.map = Map(os.path.join(data_path, "map1.txt"), TILE_SIZE)
+        self.items = self.map.items
+
+        # Pré-carrega imagens (Surfaces)
+        player_img = load_image(os.path.join(assets_path, "characters", "user.png"), fallback_color=(0, 0, 255))
+        jesus_img = load_image(os.path.join(assets_path, "characters", "jesus.png"), fallback_color=(0, 255, 0))
+        enemy_img = load_image(os.path.join(assets_path, "characters", "ai_enemy.png"), fallback_color=(255, 0, 0))
+
+        # Inicializa com Surfaces pré-carregados
+        self.player = Player(self.map.player_start_pos[0] * TILE_SIZE, self.map.player_start_pos[1] * TILE_SIZE, player_img, 6)  # Speed 6 fluido
+        self.jesus = AIFriend(self.map.jesus_start_pos[0] * TILE_SIZE, self.map.jesus_start_pos[1] * TILE_SIZE, jesus_img, 3, self.player)
+        self.ai_enemy = AIEnemy(self.map.enemy_start_pos[0] * TILE_SIZE, self.map.enemy_start_pos[1] * TILE_SIZE, enemy_img, 4)
+        self.next_item_type_is_apple = True
+        self.last_item_spawn_time = pygame.time.get_ticks()
+
+        # Debug: Print posições iniciais
+        print(f"Posições iniciais: Player at ({self.player.rect.topleft}), Jesus at ({self.jesus.rect.topleft}), Enemy at ({self.ai_enemy.rect.topleft})")
+
+    def generate_random_item(self):
+        x = random.randint(0, SCREEN_WIDTH - 30)
+        y = random.randint(0, SCREEN_HEIGHT - 30)
+        tile_x, tile_y = x // TILE_SIZE, y // TILE_SIZE
+        if 0 <= tile_x < len(self.map.grid[0]) and 0 <= tile_y < len(self.map.grid) and self.map.is_free_tile(tile_x, tile_y):
+            item_choices = [Coin, Apple, Heart, QuestionMark, Cross]
+            weights = [0.6, 0.15, 0.15, 0.05, 0.05]
+            chosen_class = random.choices(item_choices, weights=weights, k=1)[0]
+            if chosen_class == Apple and not self.next_item_type_is_apple:
+                chosen_class = Heart
+            elif chosen_class == Heart and self.next_item_type_is_apple:
+                chosen_class = Apple
+            return chosen_class(x, y)
+        return None
+
+    def handle_collisions(self):
+        items_to_remove = []
+        for item in self.items:
+            if self.player.rect.colliderect(item.rect):
+                effect = item.get_effect()
+                if "speed_change" in effect:
+                    self.player.apply_speed_effect(effect["speed_change"], effect["duration"])
+                    print(f"Velocidade alterada: {effect['speed_change']} por {effect['duration']}s")
+                elif "action" in effect:
+                    if effect["action"] == "swap_item_type":
+                        self.next_item_type_is_apple = not self.next_item_type_is_apple
+                        print("Tipo de itens futuros trocado!")
+                    elif effect["action"] == "swap_player_positions":
+                        self.player.rect.topleft, self.jesus.rect.topleft = self.jesus.rect.topleft, self.player.rect.topleft
+                        print("Posições trocadas: Player <-> Jesus!")
+                if item.type == "coin":
+                    self.player.score += 10
+                    print(f"Item coletado: {item.type}, score +10 (total: {self.player.score})")
+                items_to_remove.append(item)
+        for item in items_to_remove:
+            self.items.remove(item)
+            self.map.remove_item(item.rect.topleft)
+
+        if self.ai_enemy.rect.colliderect(self.player.rect):
+            self.game_over = True
+            print("Game Over: Colisão com enemy!")
+        if len(self.items) == 0:
+            self.win = True
+            print("Win: Todos itens coletados!")
+
+    def update(self):
+        if self.game_over or self.win:
+            return
+        self.player.update(self.map)
+        self.jesus.update(self.player.rect.center, self.map, self.items)
+        self.ai_enemy.update(self.player.rect.center, self.map)
+        current_time = pygame.time.get_ticks()
+        if current_time - self.last_item_spawn_time > ITEM_SPAWN_INTERVAL:
+            new_item = self.generate_random_item()
+            if new_item:
+                self.items.append(new_item)
+                print(f"Novo item gerado: {new_item.type} at ({new_item.x}, {new_item.y})")
+            self.last_item_spawn_time = current_time
+        self.handle_collisions()
+
+        # Debug: Print posições a cada 60 frames (~1s)
+        if self.clock.tick(FPS) % 60 == 0:
+            print(f"Posições atuais: Player ({self.player.rect.topleft}), Jesus ({self.jesus.rect.topleft}), Enemy ({self.ai_enemy.rect.topleft})")
+
+    def draw(self):
+        self.screen.fill((0, 0, 0))
+        self.map.draw(self.screen)
+        for item in self.items:
+            item.draw(self.screen)
+        self.screen.blit(self.player.image, self.player.rect)
+        self.screen.blit(self.jesus.image, self.jesus.rect)
+        self.screen.blit(self.ai_enemy.image, self.ai_enemy.rect)
+
+        # Debug: Outlines para visibilidade (remova depois)
+        pygame.draw.rect(self.screen, (0, 0, 255), self.player.rect, 2)  # Azul player
+        pygame.draw.rect(self.screen, (0, 255, 0), self.jesus.rect, 2)  # Verde Jesus
+        pygame.draw.rect(self.screen, (255, 0, 0), self.ai_enemy.rect, 2)  # Vermelho enemy
+
+        score_text = self.font.render(f"Score: {self.player.score}", True, (255, 255, 255))
+        time_text = self.font.render(f"Time: {int(time.time() - self.start_time)}s", True, (255, 255, 255))
+        self.screen.blit(score_text, (10, 10))
+        self.screen.blit(time_text, (10, 50))
+        if self.game_over:
+            over_text = self.font.render("Game Over! Inimiga pegou você!", True, (255, 0, 0))
+            self.screen.blit(over_text, (SCREEN_WIDTH // 2 - 150, SCREEN_HEIGHT // 2))
+            if not self.high_score_saved:
+                self.save_high_score()
+                self.high_score_saved = True
+        elif self.win:
+            win_text = self.font.render("Vitória! Todos itens coletados!", True, (0, 255, 0))
+            self.screen.blit(win_text, (SCREEN_WIDTH // 2 - 150, SCREEN_HEIGHT // 2))
+            if not self.high_score_saved:
+                self.save_high_score()
+                self.high_score_saved = True
+        pygame.display.flip()
+
+    def handle_events(self):
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                self.running = False
+            if event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_ESCAPE:
+                    self.running = False
+
+    def save_high_score(self):
+        total_score = self.player.score + int(time.time() - self.start_time) * 10
+        try:
+            with open(self.high_scores_file, 'r') as f:
+                scores = json.load(f)
+        except FileNotFoundError:
+            scores = []
+        # Fix: Adiciona nova entrada
+        scores.append({"score": total_score, "time": int(time.time() - self.start_time), "player": "Human"})
+        # Fix: Sort com get('score', 0) para entradas inválidas
+        scores = sorted(scores, key=lambda x: x.get('score', 0), reverse=True)[:5]
+        with open(self.high_scores_file, 'w') as f:
+            json.dump(scores, f, indent=4)
+        print(f"High score salvo: {total_score}")
+
+    def run(self):
+        while self.running:
+            self.handle_events()
+            self.update()
+            self.draw()
+            self.clock.tick(FPS)
+
+import pygame
+from .utils import load_image
+
+class Item:
+    def __init__(self, x, y, image_path, item_type, size=(20, 20)):
+        self.x = x
+        self.y = y
+        self.type = item_type
+        self.image = load_image(image_path, size=size, fallback_color=self._get_fallback_color())
+        self.rect = self.image.get_rect(topleft=(x, y))
+
+    def _get_fallback_color(self):
+        colors = {
+            "apple": (255, 0, 0),
+            "heart": (255, 192, 203),
+            "question_mark": (128, 128, 128),
+            "cross": (0, 0, 0),
+            "coin": (255, 255, 0)
+        }
+        return colors.get(self.type, (255, 255, 255))
+
+    def draw(self, screen):
+        screen.blit(self.image, self.rect)
+
+    def get_effect(self):
+        raise NotImplementedError
+
+class Apple(Item):
+    def __init__(self, x, y):
+        super().__init__(x, y, "assets/items/apple.png", "apple")
+
+    def get_effect(self):
+        return {"speed_change": -2, "duration": 5}
+
+class Heart(Item):
+    def __init__(self, x, y):
+        super().__init__(x, y, "assets/items/heart.png", "heart")
+
+    def get_effect(self):
+        return {"speed_change": 2, "duration": 5}
+
+class QuestionMark(Item):
+    def __init__(self, x, y):
+        super().__init__(x, y, "assets/items/question-mark.png", "question_mark")
+
+    def get_effect(self):
+        return {"action": "swap_item_type"}
+
+class Cross(Item):
+    def __init__(self, x, y):
+        super().__init__(x, y, "assets/items/cross.png", "cross")
+
+    def get_effect(self):
+        return {"action": "swap_player_positions"}
+
+class Coin(Item):
+    def __init__(self, x, y):
+        super().__init__(x, y, "assets/items/coin.png", "coin")
+
+    def get_effect(self):
+        return {"score": 10}
+
+import pygame
+import random
+import math
+from .items import Apple, Heart, QuestionMark, Cross, Coin
+
+class Map:
+    def __init__(self, map_file, tile_size):
+        self.tile_size = tile_size
+        self.grid = []
+        self.walls = []
+        self.items = []
+        self.player_start_pos = (1, 1)  # Default
+        self.jesus_start_pos = (18, 5)  # Default
+        self.enemy_start_pos = (18, 8)  # Default
+        self._parse_map(map_file)
+        self._generate_walls()
+        self._generate_initial_items()
+        print(f"Mapa inicializado: P{self.player_start_pos}, J{self.jesus_start_pos}, E{self.enemy_start_pos}")
+
+    def _parse_map(self, map_file):
+        try:
+            print(f"Tentando carregar {map_file}...")
+            with open(map_file, 'r') as f:
+                lines = f.readlines()
+
+            # Remove linhas vazias e strip
+            lines = [line.strip() for line in lines if line.strip()]
+
+            if not lines:
+                raise ValueError("Arquivo vazio ou sem linhas válidas!")
+
+            print(f"Linhas lidas: {len(lines)}")
+
+            # Padroniza para 20 chars por linha (preenche com '#' se curto, corta se longo)
+            max_width = 20
+            self.grid = []
+            for i, line in enumerate(lines):
+                if len(line) == 0:
+                    line = '#' * max_width
+                padded_line = line.ljust(max_width, '#')[:max_width]  # Preenche com #, corta se >20
+                self.grid.append(list(padded_line))
+                print(f"Linha {i}: len={len(padded_line)}")
+
+            # Garante altura 11 (preenche com linhas de # se curto)
+            while len(self.grid) < 11:
+                self.grid.append(['#' for _ in range(max_width)])
+                print("Adicionando linha default")
+
+            # Garante largura 20 em todas linhas
+            for y in range(len(self.grid)):
+                while len(self.grid[y]) < max_width:
+                    self.grid[y].append('#')
+                self.grid[y] = self.grid[y][:max_width]  # Corta se >20
+
+            height = len(self.grid)
+            width = len(self.grid[0])
+
+            print(f"Grid padronizado: {width}x{height}")
+
+            # Procura starts (substitui por .)
+            found_p, found_j, found_e = False, False, False
+            for y in range(height):
+                for x in range(width):
+                    char = self.grid[y][x]
+                    if char == 'P':
+                        self.player_start_pos = (x, y)
+                        self.grid[y][x] = '.'
+                        found_p = True
+                    elif char == 'J':
+                        self.jesus_start_pos = (x, y)
+                        self.grid[y][x] = '.'
+                        found_j = True
+                    elif char == 'E':
+                        self.enemy_start_pos = (x, y)
+                        self.grid[y][x] = '.'
+                        found_e = True
+
+            if not found_p or not found_j or not found_e:
+                print("Aviso: Nem todos starts encontrados, usando defaults")
+
+            print(f"Mapa carregado: {width}x{height}, starts: P({self.player_start_pos}), J({self.jesus_start_pos}), E({self.enemy_start_pos})")
+
+        except FileNotFoundError:
+            print(f"Erro: Arquivo {map_file} não encontrado. Usando mapa default.")
+            self._create_default_map()
+        except Exception as e:
+            print(f"Erro ao parsear mapa: {e}. Usando mapa default.")
+            self._create_default_map()
+
+    def _create_default_map(self):
+        """Mapa default simples se arquivo falhar."""
+        print("Criando mapa default...")
+        self.grid = [
+            list("####################"),
+            list("#P..................#"),
+            list("#.#................#"),
+            list("#.#................#"),
+            list("#.###..............#"),
+            list("#...#...#...#...#J#"),
+            list("#.###..............#"),
+            list("#.#................#"),
+            list("#.########.......E#"),
+            list("#..................#"),
+            list("####################")
+        ]
+        self.player_start_pos = (1, 1)
+        self.jesus_start_pos = (18, 5)
+        self.enemy_start_pos = (18, 8)
+        print("Mapa default criado.")
+
+    def _generate_walls(self):
+        """Gera rects de paredes para colisão."""
+        self.walls = []
+        for y in range(len(self.grid)):
+            for x in range(len(self.grid[y])):
+                if self.grid[y][x] == '#':
+                    wall_rect = pygame.Rect(x * self.tile_size, y * self.tile_size, self.tile_size, self.tile_size)
+                    self.walls.append(wall_rect)
+        print(f"Paredes geradas: {len(self.walls)}")
+
+    def _generate_initial_items(self):
+        """Gera itens iniciais em posições livres."""
+        item_positions = []
+        for y in range(len(self.grid)):
+            for x in range(len(self.grid[y])):
+                if self.grid[y][x] == '.':
+                    item_positions.append((x * self.tile_size + self.tile_size // 2 - 10, y * self.tile_size + self.tile_size // 2 - 10))
+        random.shuffle(item_positions)
+        num_items = min(len(item_positions) // 2, 10)  # Máx 10 itens iniciais
+        self.items = []
+        for i in range(num_items):
+            pos = item_positions[i]
+            item_choices = [Coin, Apple, Heart, QuestionMark, Cross]
+            weights = [0.6, 0.15, 0.15, 0.05, 0.05]
+            chosen_class = random.choices(item_choices, weights=weights, k=1)[0]
+            self.items.append(chosen_class(pos[0], pos[1]))
+        print(f"Itens iniciais gerados: {len(self.items)}")
+
+    def is_wall(self, rect):
+        """Verifica colisão com parede."""
+        for wall in self.walls:
+            if rect.colliderect(wall):
+                return True
+        return False
+
+    def is_free_tile(self, tile_x, tile_y):
+        """Tile livre?"""
+        if 0 <= tile_x < len(self.grid[0]) and 0 <= tile_y < len(self.grid):
+            return self.grid[tile_y][tile_x] != '#'
+        return False
+
+    def get_tile_at_pos(self, pos):
+        """Tile na posição."""
+        tile_x = int(pos[0] // self.tile_size)
+        tile_y = int(pos[1] // self.tile_size)
+        return (tile_x, tile_y)
+
+    def remove_item(self, pos):
+        """Remove item próximo à posição."""
+        for item in self.items[:]:
+            if math.dist((item.x, item.y), pos) < self.tile_size:
+                self.items.remove(item)
+                print("Item removido do mapa")
+                break
+
+    def draw(self, screen):
+        """Desenha o mapa."""
+        for wall in self.walls:
+            pygame.draw.rect(screen, (0, 0, 255), wall)  # Azul para paredes
+
+import pygame
+import time
+from .utils import load_image
+
+class Player(pygame.sprite.Sprite):
+    def __init__(self, x, y, image_input, speed=6):  # Speed 6 para fluido
+        super().__init__()
+        # Verifica se image_input é string ou Surface
+        if isinstance(image_input, str):
+            self.image = load_image(image_input)
+        else:
+            self.image = image_input
+        self.rect = self.image.get_rect(topleft=(x, y))
+        self.base_speed = speed
+        self.current_speed = speed
+        self.speed_effect_end_time = 0
+        self.score = 0
+        self.dx = 0
+        self.dy = 0
+
+    def handle_input(self):
+        self.dx = 0
+        self.dy = 0
+        keys = pygame.key.get_pressed()
+        if keys[pygame.K_UP] or keys[pygame.K_w]:
+            self.dy = -1
+        if keys[pygame.K_DOWN] or keys[pygame.K_s]:
+            self.dy = 1
+        if keys[pygame.K_LEFT] or keys[pygame.K_a]:
+            self.dx = -1
+        if keys[pygame.K_RIGHT] or keys[pygame.K_d]:
+            self.dx = 1
+
+    def update(self, game_map):
+        self.handle_input()
+        self._move(self.dx, self.current_speed, game_map)
+        self._move(0, self.dy, game_map)
+        self._check_speed_effect()
+
+    def _move(self, dx, dy, game_map):
+        if dx != 0 or dy != 0:
+            # Debug: Print tentativa de movimento
+            new_rect = self.rect.move(dx * self.current_speed, dy * self.current_speed)
+            collision = game_map.is_wall(new_rect)
+            print(f"Player move attempted: dx={dx}, dy={dy}, speed={self.current_speed}, collision={collision}, new_pos={new_rect.topleft}")
+            if not collision:
+                self.rect = new_rect
+        # Clamp à tela (permita bordas)
+        self.rect.clamp_ip(pygame.Rect(0, 0, 800 - self.rect.width, 600 - self.rect.height))
+
+    def _check_speed_effect(self):
+        if time.time() > self.speed_effect_end_time and self.current_speed != self.base_speed:
+            self.current
+import pygame
+import os
+
+def load_image(path, size=(30, 30), fallback_color=(255, 255, 255)):
+    """
+    Carrega imagem ou cria fallback colorido se não existir.
+    """
+    full_path = os.path.normpath(path)
+    if os.path.exists(full_path):
+        try:
+            image = pygame.image.load(full_path).convert_alpha()
+            return pygame.transform.scale(image, size)
+        except pygame.error as e:
+            print(f"Erro ao carregar {full_path}: {e}. Usando fallback.")
+    else:
+        print(f"Arquivo não encontrado: {full_path}. Usando fallback {fallback_color}.")
+    
+    # Fallback: Surface colorida
+    surface = pygame.Surface(size)
+    surface.fill(fallback_color)
+    return surface
+import pygame
+import sys
+from src.game import Game
+
+def main():
+    pygame.init()
+    game = Game()
+    game.run()
+    pygame.quit()
+    sys.exit()
+
+if __name__ == "__main__":
+    main() 
+
+Este são os códigos analise 

@@ -1,0 +1,78 @@
+import pygame
+import os
+from src.utils import load_character_image
+from src.map import TILE_SIZE
+
+
+class Player:
+    def __init__(self, char_index, start_pos):
+        self.image = load_character_image(char_index)
+        self.image = pygame.transform.scale(self.image, (TILE_SIZE, TILE_SIZE))
+        self.rect = self.image.get_rect(topleft=start_pos)
+        self.rect.x = round(self.rect.x / TILE_SIZE) * TILE_SIZE
+        self.rect.y = round(self.rect.y / TILE_SIZE) * TILE_SIZE
+
+        self.speed = 5
+        self.score = 0
+        self.direction = pygame.Vector2(0, 0)
+
+        base_path = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        self.point_sound_path = os.path.join(base_path, "assets", "sounds", "crash.mp3")
+        self.point_sound = None
+        try:
+            self.point_sound = pygame.mixer.Sound(self.point_sound_path)
+            self.point_sound.set_volume(0.7)
+            print("Player: Point sound loaded.")
+        except Exception as e:
+            print(f"Player: Erro som: {e}")
+
+        print(f"Player initialized at {self.rect.topleft}")
+
+    def handle_input(self):
+        keys = pygame.key.get_pressed()
+        self.direction = pygame.Vector2(0, 0)
+        if keys[pygame.K_LEFT]:
+            self.direction.x = -1
+        if keys[pygame.K_RIGHT]:
+            self.direction.x = 1
+        if keys[pygame.K_UP]:
+            self.direction.y = -1
+        if keys[pygame.K_DOWN]:
+            self.direction.y = 1
+
+    def update(self, map):
+        if self.direction.length() > 0:
+            self.direction = self.direction.normalize()
+
+        delta_x = self.direction.x * self.speed
+        delta_y = self.direction.y * self.speed
+
+        future_rect_x = self.rect.copy()
+        future_rect_x.x += delta_x
+        if not map.is_wall(future_rect_x):
+            self.rect.x += delta_x
+        else:
+            print(f"Player: Collision blocked X at {self.rect.topleft}")
+
+        future_rect_y = self.rect.copy()
+        future_rect_y.y += delta_y
+        if not map.is_wall(future_rect_y):
+            self.rect.y += delta_y
+        else:
+            print(f"Player: Collision blocked Y at {self.rect.topleft}")
+
+        collected = False
+        for dot in map.dots[:]:
+            if self.rect.colliderect(dot):
+                map.remove_dot(dot.center)
+                self.score += 10
+                print(f"Player: Score: {self.score}")
+                collected = True
+                break
+
+        if collected and self.point_sound:
+            self.point_sound.play()
+            print("Player: Point sound played.")
+
+    def draw(self, screen):
+        screen.blit(self.image, self.rect)
